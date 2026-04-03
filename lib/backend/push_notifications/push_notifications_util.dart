@@ -21,8 +21,35 @@ class UserTokenInfo {
   final String fcmToken;
 }
 
-Stream<UserTokenInfo> getFcmTokenStream(String userPath) =>
-    Stream.value(!kIsWeb && (Platform.isIOS || Platform.isAndroid))
+final fcmTokenUserStream = authenticatedUserStream
+    .where((user) => user != null)
+    .map((user) => user!.reference.path)
+    .distinct()
+    .switchMap(getFcmTokenStream)
+    .map(
+      (userTokenInfo) => makeCloudCall(
+        'addFcmToken',
+        {
+          'userDocPath': userTokenInfo.userPath,
+          'fcmToken': userTokenInfo.fcmToken,
+          'deviceType': kIsWeb
+              ? 'Web'
+              : Platform.isIOS
+                  ? 'iOS'
+                  : 'Android',
+        },
+      ),
+    );
+
+Stream<UserTokenInfo> getFcmTokenStream(String userPath) {
+  if (kIsWeb) {
+    return FirebaseMessaging.instance
+        .getToken()
+        .asStream()
+        .where((fcmToken) => fcmToken != null && fcmToken.isNotEmpty)
+        .map((token) => UserTokenInfo(userPath, token!));
+  } else {
+    return Stream.value(!kIsWeb && (Platform.isIOS || Platform.isAndroid))
         .where((shouldGetToken) => shouldGetToken)
         .asyncMap<String?>(
             (_) => FirebaseMessaging.instance.requestPermission().then(
@@ -35,52 +62,5 @@ Stream<UserTokenInfo> getFcmTokenStream(String userPath) =>
             .merge(FirebaseMessaging.instance.onTokenRefresh))
         .where((fcmToken) => fcmToken != null && fcmToken.isNotEmpty)
         .map((token) => UserTokenInfo(userPath, token!));
-
-final fcmTokenUserStream = authenticatedUserStream
-    .where((user) => user != null)
-    .map((user) => user!.reference.path)
-    .distinct()
-    .switchMap(getFcmTokenStream)
-    .map(
-      (userTokenInfo) => makeCloudCall(
-        'addFcmToken',
-        {
-          'userDocPath': userTokenInfo.userPath,
-          'fcmToken': userTokenInfo.fcmToken,
-          'deviceType': Platform.isIOS ? 'iOS' : 'Android',
-        },
-      ),
-    );
-
-void triggerPushNotification({
-  required String? notificationTitle,
-  required String? notificationText,
-  String? notificationImageUrl,
-  DateTime? scheduledTime,
-  String? notificationSound,
-  required List<DocumentReference> userRefs,
-  required String initialPageName,
-  required Map<String, dynamic> parameterData,
-}) {
-  if ((notificationTitle ?? '').isEmpty || (notificationText ?? '').isEmpty) {
-    return;
   }
-  final serializedParameterData = serializeParameterData(parameterData);
-  final pushNotificationData = {
-    'notification_title': notificationTitle,
-    'notification_text': notificationText,
-    if (notificationImageUrl != null)
-      'notification_image_url': notificationImageUrl,
-    if (scheduledTime != null) 'scheduled_time': scheduledTime,
-    if (notificationSound != null) 'notification_sound': notificationSound,
-    'user_refs': userRefs.map((u) => u.path).join(','),
-    'initial_page_name': initialPageName,
-    'parameter_data': serializedParameterData,
-    'sender': currentUserReference,
-    'timestamp': DateTime.now(),
-  };
-  FirebaseFirestore.instance
-      .collection(kUserPushNotificationsCollectionName)
-      .doc()
-      .set(pushNotificationData);
 }
